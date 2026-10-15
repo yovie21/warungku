@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { audit, requireUser } from "@/lib/auth";
 import { fail, json, options, readJson } from "@/lib/http";
+import { sanitizeObject } from "@/lib/sanitize";
 
 export const OPTIONS = options;
 
@@ -14,7 +15,8 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const { error, user } = await requireUser(req, ["admin"]);
   if (error) return error;
-  const b = await readJson<{ name?: string; contact?: string; phone?: string; email?: string; address?: string }>(req);
+  const raw = await readJson<{ name?: string; contact?: string; phone?: string; email?: string; address?: string }>(req);
+  const b = sanitizeObject(raw); // Sanitize
   if (!b.name) return fail("name wajib");
   const name = b.name.trim();
   const dup = await prisma.supplier.findFirst({ where: { name } });

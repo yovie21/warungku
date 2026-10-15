@@ -2,6 +2,8 @@ import { prisma } from "@/lib/prisma";
 import { audit, requireUser } from "@/lib/auth";
 import { fail, json, money, options, readJson } from "@/lib/http";
 import { stockMap } from "@/lib/stock";
+import { sanitizeObject, validatePositive } from "@/lib/sanitize";
+import { updateStock } from "@/lib/validation";
 
 export const OPTIONS = options;
 
@@ -41,7 +43,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const { error, user } = await requireUser(req, ["admin"]);
   if (error) return error;
-  const b = await readJson<{
+  const raw = await readJson<{
     sku?: string;
     name?: string;
     barcode?: string | null;
@@ -53,7 +55,20 @@ export async function POST(req: Request) {
     initialStock?: number;
     productUoms?: { uomId: number; conversionFactor: number; price: number }[];
   }>(req);
-  if (!b.sku || !b.name || b.price == null || b.costPrice == null) return fail("sku, name, price, costPrice wajib");
+  const b = sanitizeObject(raw); // Sanitize
+  if (!b.sku || !b.name || b.price == null) return fail("sku, name, price wajib");
+  if (b.costPrice == null) b.costPrice = b.price;
+  
+  // Validate
+  try {
+    validatePositive(b.price, 'Harga');
+    validatePositive(b.costPrice, 'Harga Modal');
+    if (b.minStock != null) validatePositive(b.minStock, 'Min Stock');
+    if (b.initialStock != null) validatePositive(b.initialStock, 'Stock Awal');
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : 'Validasi gagal');
+  }
+  
   try {
     const p = await prisma.product.create({
       data: {
@@ -69,9 +84,7 @@ export async function POST(req: Request) {
     });
     const initial = Number(b.initialStock) || 0;
     if (initial > 0) {
-      await prisma.stockTx.create({
-        data: { productId: p.id, qtyChange: initial, refType: "adjust", refId: null },
-      });
+      await updateStock(p.id, initial, 'adjust');
     }
     if (Array.isArray(b.productUoms) && b.productUoms.length > 0) {
       await prisma.productUom.createMany({
@@ -84,7 +97,16 @@ export async function POST(req: Request) {
       });
     }
     await audit(user!.id, "create", "product", p.id);
-    return json({ ...p, price: money(p.price), costPrice: money(p.costPrice), stock: initial });
+    const full = await prisma.product.findUnique({
+      where: { id: p.id },
+      include: { category: true, uom: true, productUoms: { include: { uom: true } } },
+    });
+    return json({
+      ...full,
+      price: money(p.price),
+      costPrice: money(p.costPrice),
+      stock: initial,
+    });
   } catch {
     return fail("SKU/barcode sudah ada", 409);
   }

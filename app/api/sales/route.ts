@@ -3,6 +3,8 @@ import { audit, requireUser } from "@/lib/auth";
 import { fail, json, money, options, readJson } from "@/lib/http";
 import { nextInvoiceNo } from "@/lib/invoice";
 import { stockOf } from "@/lib/stock";
+import { sanitizeObject, validatePositive } from "@/lib/sanitize";
+import { updateStock } from "@/lib/validation";
 
 export const OPTIONS = options;
 
@@ -42,7 +44,8 @@ export async function POST(req: Request) {
   if (error) return error;
   const methods = ["tunai", "qris", "transfer", "debit"] as const;
   type Pay = (typeof methods)[number];
-  const b = await readJson<{ items?: ItemIn[]; discount?: number; cashPaid?: number; paymentMethod?: string }>(req);
+  const raw = await readJson<{ items?: ItemIn[]; discount?: number; cashPaid?: number; paymentMethod?: string }>(req);
+  const b = sanitizeObject(raw); // Sanitize input
   const items = (b.items ?? []).filter((i) => i.productId && i.qty > 0);
   if (items.length === 0) return fail("items wajib");
 
@@ -78,6 +81,15 @@ export async function POST(req: Request) {
   }
   const discount = b.discount ?? 0;
   const total = Math.max(0, subtotal - discount);
+  
+  // Validate input
+  try {
+    validatePositive(discount, 'Diskon');
+    validatePositive(total, 'Total');
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : 'Validasi gagal');
+  }
+  
   const method: Pay = methods.includes(b.paymentMethod as Pay) ? (b.paymentMethod as Pay) : "tunai";
   const cashPaid = method === "tunai" ? (b.cashPaid ?? total) : total;
   if (method === "tunai" && cashPaid < total) return fail("Uang kurang");
@@ -107,10 +119,9 @@ export async function POST(req: Request) {
       },
       include: { items: true },
     });
+    // Update stock menggunakan validation helper
     for (const it of prepared) {
-      await tx.stockTx.create({
-        data: { productId: it.productId, qtyChange: -it.baseQty, refType: "sale", refId: s.id },
-      });
+      await updateStock(it.productId, -it.baseQty, 'sale', s.id);
     }
     return s;
   });

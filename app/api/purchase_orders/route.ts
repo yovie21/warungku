@@ -2,6 +2,8 @@ import { prisma } from "@/lib/prisma";
 import { audit, requireUser } from "@/lib/auth";
 import { fail, json, money, options, readJson } from "@/lib/http";
 import { nextPoNo } from "@/lib/invoice";
+import { sanitizeObject, validatePositive } from "@/lib/sanitize";
+import { validatePurchaseOrder } from "@/lib/validation";
 
 export const OPTIONS = options;
 
@@ -32,14 +34,33 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const { error, user } = await requireUser(req, ["admin"]);
   if (error) return error;
-  const b = await readJson<{ supplierId?: number; orderDate?: string; items?: ItemIn[] }>(req);
+  const raw = await readJson<{ supplierId?: number; orderDate?: string; items?: ItemIn[] }>(req);
+  const b = sanitizeObject(raw); // Sanitize
   if (!b.supplierId || !b.items?.length) return fail("supplierId + items wajib");
   const items = b.items.map(i => ({
     productId: Number(i.productId),
     qty: Number(i.qty),
     unitPrice: Number(i.unitPrice)
   }));
+  
+  // Validate items
+  try {
+    for (const item of items) {
+      validatePositive(item.qty, 'Qty');
+      validatePositive(item.unitPrice, 'Harga');
+    }
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : 'Validasi gagal');
+  }
+  
   const total = items.reduce((s, i) => s + i.qty * i.unitPrice, 0);
+  
+  // Validate PO
+  try {
+    await validatePurchaseOrder({ totalAmount: total, paidAmount: 0 });
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : 'Validasi PO gagal');
+  }
   const poNo = await nextPoNo(prisma);
   const po = await prisma.purchaseOrder.create({
     data: {

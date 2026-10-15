@@ -24,7 +24,11 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     if (k in b) data[k] = b[k];
   }
   try {
-    const p = await prisma.product.update({ where: { id }, data });
+    const p = await prisma.product.update({
+      where: { id },
+      data,
+      include: { category: true, uom: true, productUoms: { include: { uom: true } } },
+    });
     if (Array.isArray(b.productUoms)) {
       await prisma.productUom.deleteMany({ where: { productId: id } });
       if (b.productUoms.length > 0) {
@@ -39,7 +43,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
       }
     }
     await audit(user!.id, "update", "product", id);
-    return json({ ...p, price: money(p.price), costPrice: money(p.costPrice) });
+    return json({
+      ...p,
+      price: money(p.price),
+      costPrice: money(p.costPrice),
+      stock: await stockOf(id),
+    });
   } catch {
     return fail("Gagal update", 400);
   }

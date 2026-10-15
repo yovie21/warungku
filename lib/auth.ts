@@ -28,16 +28,17 @@ export async function signToken(user: TokenUser) {
     .sign(secret());
 }
 
-export async function verifyToken(token: string): Promise<TokenUser | null> {
+export async function verifyToken(token: string): Promise<TokenUser> {
   try {
     const { payload } = await jwtVerify(token, secret());
     const id = Number(payload.sub);
     const username = String(payload.username ?? "");
     const role = payload.role as Role;
-    if (!id || !username || !role) return null;
+    if (!id || !username || !role) throw new Error('Token payload invalid');
     return { id, username, role };
-  } catch {
-    return null;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Token invalid';
+    throw new Error(msg);
   }
 }
 
@@ -45,10 +46,13 @@ export async function requireUser(req: Request, roles?: Role[]) {
   const h = req.headers.get("authorization") ?? "";
   const token = h.startsWith("Bearer ") ? h.slice(7) : "";
   if (!token) return { error: fail("Unauthorized", 401) as NextResponse, user: null as TokenUser | null };
-  const user = await verifyToken(token);
-  if (!user) return { error: fail("Unauthorized", 401) as NextResponse, user: null };
-  if (roles && !roles.includes(user.role)) return { error: fail("Forbidden", 403) as NextResponse, user: null };
-  return { error: null, user };
+  try {
+    const user = await verifyToken(token);
+    if (roles && !roles.includes(user.role)) return { error: fail("Forbidden", 403) as NextResponse, user: null };
+    return { error: null, user };
+  } catch (e) {
+    return { error: fail("Unauthorized", 401) as NextResponse, user: null };
+  }
 }
 
 export async function audit(userId: number, action: string, entity: string, entityId?: number) {

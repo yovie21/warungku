@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { audit, hashPassword, requireUser } from "@/lib/auth";
 import { fail, json, options, readJson } from "@/lib/http";
+import { sanitizeObject } from "@/lib/sanitize";
 
 export const OPTIONS = options;
 
@@ -17,7 +18,8 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const { error, user } = await requireUser(req, ["admin"]);
   if (error) return error;
-  const b = await readJson<{ username?: string; password?: string; role?: string }>(req);
+  const raw = await readJson<{ username?: string; password?: string; role?: string }>(req);
+  const b = sanitizeObject(raw); // Sanitize
   if (!b.username || !b.password) return fail("Username dan password wajib diisi");
   const existing = await prisma.user.findUnique({ where: { username: b.username } });
   if (existing) return fail("Username sudah digunakan", 400);
