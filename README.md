@@ -1,36 +1,83 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Warungku — Backend API
 
-## Getting Started
+Backend untuk aplikasi manajemen warung. Branch `master` berisi REST API Next.js, Prisma, dan MySQL untuk autentikasi serta pengelolaan produk, stok, transaksi, dan laporan.
 
-First, run the development server:
+Demo aplikasi: <https://warungku-ymr4.vercel.app>
+
+## Fitur API
+
+- Autentikasi JWT dan otorisasi berbasis peran: `admin`, `kasir`, `gudang`.
+- Produk, kategori, satuan, barcode, dan impor produk.
+- Penjualan, detail transaksi, struk, serta metode pembayaran.
+- Stok: riwayat, penyesuaian, retur, dan pembelian dari pemasok.
+- Pemasok, promosi, rekonsiliasi kas, dan audit log.
+- Ringkasan dashboard, analitik, laporan penjualan/stok/utang, ekspor PDF.
+
+## Teknologi
+
+- Next.js 16.3.6 App Router, React 19, TypeScript
+- Prisma 6.4, MySQL
+- JWT (`jose`), bcrypt (`bcryptjs`)
+
+## Persyaratan
+
+Node.js yang mendukung Next.js 16, npm, dan database MySQL yang dapat diakses aplikasi.
+
+## Setup lokal
+
+```bash
+npm install
+```
+
+Buat `.env` di root branch ini:
+
+```env
+DATABASE_URL="mysql://USER:PASSWORD@HOST:3306/DATABASE"
+JWT_SECRET="ganti-dengan-random-rahasia-panjang"
+```
+
+Jangan commit `.env` atau rahasia ke Git. Siapkan skema dan data awal:
+
+```bash
+npx prisma generate
+npx prisma db push
+npx tsx prisma/seed.ts
+```
+
+Jalankan development server:
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+API lokal tersedia di <http://localhost:3000/api>. Endpoint login: `POST /api/auth/login`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Seed membuat akun demo `admin`, `kasir`, dan `gudang`, semuanya dengan kata sandi `password123`. Ganti kredensial demo sebelum memakai sistem dengan data nyata.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Perintah
 
-## Learn More
+```bash
+npm run dev       # development server
+npm run build     # generate Prisma Client dan build Next.js
+npm start         # jalankan build produksi
+npm run lint      # ESLint
+```
 
-To learn more about Next.js, take a look at the following resources:
+## Deployment
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Backend ini memerlukan MySQL dan Prisma; deploy sebagai aplikasi Next.js server-side (misalnya Vercel), bukan GitHub Pages static export. Atur `DATABASE_URL` dan `JWT_SECRET` sebagai environment variables di hosting, lalu siapkan skema database sebelum menerima trafik.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+API saat ini mengizinkan CORS dari semua origin (`Access-Control-Allow-Origin: *`). Batasi origin ke domain frontend yang dipercaya sebelum memakai data nyata.
 
-## Deploy on Vercel
+## Struktur
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```text
+app/api/             REST API routes
+lib/                 Autentikasi, Prisma, HTTP helpers, stok, invoice
+prisma/schema.prisma  Skema database
+prisma/seed.ts       Data awal
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Branch
+
+Branch `master` berisi backend API dan skema database. Branch [`main`](https://github.com/yovie21/warungku/tree/main) berisi kerangka frontend Next.js; kedua branch belum otomatis terintegrasi.
