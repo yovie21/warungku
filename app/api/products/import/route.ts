@@ -38,7 +38,8 @@ export async function POST(req: Request) {
         });
         updated++;
       } else {
-        const p = await prisma.product.create({
+        const initial = Number(r.initialStock) || 0;
+        await prisma.product.create({
           data: {
             sku,
             name,
@@ -46,12 +47,10 @@ export async function POST(req: Request) {
             price: r.price!,
             costPrice: r.costPrice!,
             minStock: r.minStock ?? 0,
+            stock: initial,
+            ...(initial > 0 && { stockTx: { create: { qtyChange: initial, refType: "adjust" } } }),
           },
         });
-        const initial = Number(r.initialStock) || 0;
-        if (initial > 0) {
-          await prisma.stockTx.create({ data: { productId: p.id, qtyChange: initial, refType: "adjust" } });
-        }
         created++;
       }
     } catch (e) {

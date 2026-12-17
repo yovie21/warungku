@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { audit, requireUser } from "@/lib/auth";
-import { fail, json, money, options, readJson } from "@/lib/http";
+import { fail, json, options, readJson } from "@/lib/http";
 import { addStock, stockOf } from "@/lib/stock";
 
 export const OPTIONS = options;
@@ -44,26 +44,17 @@ export async function POST(req: Request) {
     return fail(`Stok tidak mencukupi untuk retur (stok saat ini: ${currentStock})`, 400);
   }
 
-  const supplier = b.supplierId
-    ? await prisma.supplier.findUnique({ where: { id: b.supplierId } })
-    : null;
+  let tx;
+  try {
+    tx = await addStock(b.productId, -b.qty, "return");
+  } catch (e) {
+    if (e instanceof Error && e.message === "INSUFFICIENT_STOCK") {
+      return fail("Stok berubah sebelum retur tersimpan. Muat ulang lalu coba lagi.", 409);
+    }
+    throw e;
+  }
 
-  // Reduce stock by negative transaction
-  const tx = await addStock(b.productId, -b.qty, "adjust");
-
-  const returnDetails = JSON.stringify({
-    productId: p.id,
-    productName: p.name,
-    sku: p.sku,
-    qty: b.qty,
-    supplierId: supplier?.id ?? null,
-    supplierName: supplier?.name ?? "Umum",
-    reason: b.reason || "Barang Rusak / Kadaluarsa",
-    note: b.note || "",
-    refundEstimate: money(p.costPrice) * b.qty,
-  });
-
-  await audit(user!.id, "return_supplier", returnDetails, p.id);
+  await audit(user!.id, "return_supplier", "stock_tx", tx.id);
 
   return json({
     success: true,

@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { audit, requireUser } from "@/lib/auth";
 import { fail, json, money, options, readJson } from "@/lib/http";
-import { addStock, stockOf } from "@/lib/stock";
+import { lockStock, recordStockChange, stockOf } from "@/lib/stock";
 
 export const OPTIONS = options;
 
@@ -38,8 +38,13 @@ export async function POST(req: Request) {
     deductDebt?: boolean;
   }>(req);
 
-  if (!b.productId || !b.qty || b.qty <= 0) {
-    return fail("productId dan qty valid wajib diisi");
+  if (!b.supplierId || !b.productId || !b.qty || b.qty <= 0) {
+    return fail("supplierId, productId, dan qty valid wajib diisi");
+  }
+
+  const supplier = await prisma.supplier.findUnique({ where: { id: b.supplierId } });
+  if (!supplier) {
+    return fail("Supplier tidak ditemukan", 404);
   }
 
   const p = await prisma.product.findUnique({ where: { id: b.productId } });
@@ -50,33 +55,32 @@ export async function POST(req: Request) {
     return fail(`Jumlah retur (${b.qty}) melebihi stok yang tersedia (${currentStock})`, 400);
   }
 
-  const ret = await prisma.$transaction(async (tx) => {
-    const created = await tx.supplierReturn.create({
-      data: {
-        supplierId: b.supplierId ? b.supplierId : null,
-        productId: b.productId!,
-        qty: b.qty!,
-        reason: b.reason?.trim() ?? "Retur barang rusak/cacat",
-        deductDebt: b.deductDebt ?? true,
-      },
-      include: {
-        supplier: { select: { name: true } },
-        product: { select: { name: true } },
-      },
+  let ret;
+  try {
+    ret = await prisma.$transaction(async (tx) => {
+      await lockStock(tx, [b.productId!]);
+      const created = await tx.supplierReturn.create({
+        data: {
+          supplierId: supplier!.id,
+          productId: b.productId!,
+          qty: b.qty!,
+          reason: b.reason?.trim() ?? "Retur barang rusak/cacat",
+          deductDebt: b.deductDebt ?? true,
+        },
+        include: {
+          supplier: { select: { name: true } },
+          product: { select: { name: true } },
+        },
+      });
+      await recordStockChange(tx, b.productId!, -b.qty!, "return", created.id);
+      return created;
     });
-
-    // Kurangi stok barang karena dikembalikan ke supplier
-    await tx.stockTx.create({
-      data: {
-        productId: b.productId!,
-        qtyChange: -Math.abs(b.qty!),
-        refType: "return",
-        refId: created.id,
-      },
-    });
-
-    return created;
-  });
+  } catch (e) {
+    if (e instanceof Error && e.message === "INSUFFICIENT_STOCK") {
+      return fail("Stok berubah sebelum retur tersimpan. Muat ulang lalu coba lagi.", 409);
+    }
+    throw e;
+  }
 
   await audit(user!.id, "create", "supplier_return", ret.id);
   return json(ret);

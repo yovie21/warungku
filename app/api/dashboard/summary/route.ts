@@ -8,14 +8,39 @@ export async function GET(req: Request) {
   const { error } = await requireUser(req);
   if (error) return error;
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const now = new Date();
+  const jakartaDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  const [year, month, day] = jakartaDate.split("-").map(Number);
+  const startOfTodayWib = new Date(Date.UTC(year, month - 1, day) - 7 * 60 * 60 * 1000);
+  const startOfTomorrowWib = new Date(startOfTodayWib.getTime() + 24 * 60 * 60 * 1000);
 
-  // Omzet hari ini
+  // Omzet hari ini (batas kalender WIB; saleDate disimpan sebagai UTC). 
   const sales = await prisma.sale.findMany({
-    where: { saleDate: { gte: today } },
+    where: { saleDate: { gte: startOfTodayWib, lt: startOfTomorrowWib } },
+    include: { items: { include: { product: { select: { costPrice: true } } } } },
   });
-  const omzet = sales.reduce((sum, s) => sum + money(s.total), 0);
+  const omzetBersih = sales.reduce((sum, s) => sum + money(s.total), 0);
+  const omzetKotor = sales.reduce(
+    (sum, s) => sum + s.items.reduce((items, item) => items + money(item.unitPrice) * item.qty, 0),
+    0,
+  );
+  const hppEstimasi = sales.reduce(
+    (sum, s) => sum + s.items.reduce(
+      (items, item) => items + money(item.product.costPrice) * item.qty * item.conversionFactor,
+      0,
+    ),
+    0,
+  );
+  const labaKotorEstimasi = omzetBersih - hppEstimasi;
+  const totalDiskon = sales.reduce(
+    (sum, s) => sum + money(s.discount) + s.items.reduce((items, item) => items + money(item.discount), 0),
+    0,
+  );
   const txCount = sales.length;
 
   // Stok habis + menipis
@@ -38,7 +63,12 @@ export async function GET(req: Request) {
     .length;
 
   return json({
-    omzet,
+    omzet: omzetBersih,
+    omzetBersih,
+    omzetKotor,
+    totalDiskon,
+    hppEstimasi,
+    labaKotorEstimasi,
     txCount,
     habis,
     menipis,

@@ -1,14 +1,27 @@
+import { createHash } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { audit, requireUser } from "@/lib/auth";
 import { fail, json, money, options, readJson } from "@/lib/http";
 import { nextInvoiceNo } from "@/lib/invoice";
-import { stockOf } from "@/lib/stock";
+import { lockStock } from "@/lib/stock";
 import { sanitizeObject, validatePositive } from "@/lib/sanitize";
-import { updateStock } from "@/lib/validation";
 
 export const OPTIONS = options;
 
 type ItemIn = { productId: number; qty: number; unitPrice?: number; discount?: number; conversionFactor?: number; uomSymbol?: string };
+type SaleWithItems = Prisma.SaleGetPayload<{ include: { items: true } }>;
+
+function saleResponse(sale: SaleWithItems) {
+  return {
+    ...sale,
+    total: money(sale.total),
+    discount: money(sale.discount),
+    cashPaid: money(sale.cashPaid),
+    changeGiven: money(sale.changeGiven),
+    items: sale.items.map((item) => ({ ...item, unitPrice: money(item.unitPrice), discount: money(item.discount) })),
+  };
+}
 
 export async function GET(req: Request) {
   const { error } = await requireUser(req, ["admin", "kasir"]);
@@ -42,6 +55,8 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const { error, user } = await requireUser(req, ["kasir", "admin"]);
   if (error) return error;
+  const idempotencyKey = req.headers.get("Idempotency-Key")?.trim();
+  if (!idempotencyKey || idempotencyKey.length > 64) return fail("Idempotency-Key wajib");
   const methods = ["tunai", "qris", "transfer", "debit"] as const;
   type Pay = (typeof methods)[number];
   const raw = await readJson<{ items?: ItemIn[]; discount?: number; cashPaid?: number; paymentMethod?: string }>(req);
@@ -74,11 +89,7 @@ export async function POST(req: Request) {
       conversionFactor: factor,
     });
   }
-  for (const [productId, baseQty] of need) {
-    const p = byId.get(productId)!;
-    const stok = await stockOf(productId);
-    if (stok < baseQty) return fail(`Stok ${p.name} kurang (${stok} < butuh ${baseQty})`);
-  }
+
   const discount = b.discount ?? 0;
   const total = Math.max(0, subtotal - discount);
   
@@ -94,44 +105,87 @@ export async function POST(req: Request) {
   const cashPaid = method === "tunai" ? (b.cashPaid ?? total) : total;
   if (method === "tunai" && cashPaid < total) return fail("Uang kurang");
   const changeGiven = method === "tunai" ? cashPaid - total : 0;
+  const payloadHash = createHash("sha256").update(JSON.stringify({
+    userId: user!.id,
+    items: prepared.map(({ productId, qty, unitPrice, discount, conversionFactor, uomSymbol }) => ({ productId, qty, unitPrice, discount, conversionFactor, uomSymbol })),
+    discount,
+    cashPaid,
+    paymentMethod: method,
+  })).digest("hex");
 
-  const sale = await prisma.$transaction(async (tx) => {
-    const invoiceNo = await nextInvoiceNo(tx);
-    const s = await tx.sale.create({
-      data: {
-        invoiceNo,
-        userId: user!.id,
-        total,
-        discount,
-        cashPaid,
-        changeGiven,
-        paymentMethod: method,
-        items: {
-          create: prepared.map((p) => ({
-            productId: p.productId,
-            qty: p.qty,
-            unitPrice: p.unitPrice,
-            discount: p.discount,
-            uomSymbol: p.uomSymbol,
-            conversionFactor: p.conversionFactor,
-          })),
+  let sale;
+  try {
+    sale = await prisma.$transaction(async (tx) => {
+      await lockStock(tx, [...need.keys()]);
+      const existing = await tx.sale.findUnique({ where: { idempotencyKey }, include: { items: true } });
+      if (existing) {
+        if (existing.userId !== user!.id || existing.payloadHash !== payloadHash) {
+          throw new Error("IDEMPOTENCY_KEY_REUSED");
+        }
+        return existing;
+      }
+      const ledgerStock = await lockStock(tx, [...need.keys()]);
+      for (const [productId, baseQty] of need) {
+        if ((ledgerStock.get(productId) ?? 0) < baseQty) throw new Error("STOCK_CHANGED");
+      }
+
+      const invoiceNo = await nextInvoiceNo(tx);
+      const s = await tx.sale.create({
+        data: {
+          invoiceNo,
+          idempotencyKey,
+          payloadHash,
+          userId: user!.id,
+          total,
+          discount,
+          cashPaid,
+          changeGiven,
+          paymentMethod: method,
+          items: {
+            create: prepared.map((p) => ({
+              productId: p.productId,
+              qty: p.qty,
+              unitPrice: p.unitPrice,
+              discount: p.discount,
+              uomSymbol: p.uomSymbol,
+              conversionFactor: p.conversionFactor,
+            })),
+          },
         },
-      },
-      include: { items: true },
-    });
-    // Update stock menggunakan validation helper
-    for (const it of prepared) {
-      await updateStock(it.productId, -it.baseQty, 'sale', s.id);
+        include: { items: true },
+      });
+      await tx.stockTx.createMany({
+        data: prepared.map((it) => ({
+          productId: it.productId,
+          qtyChange: -it.baseQty,
+          refType: 'sale',
+          refId: s.id,
+        })),
+      });
+      for (const [productId, baseQty] of need) {
+        await tx.product.update({
+          where: { id: productId },
+          data: { stock: (ledgerStock.get(productId) ?? 0) - baseQty },
+        });
+      }
+      return s;
+    }, { timeout: 20000 });
+  } catch (e) {
+    if (e instanceof Error && e.message === "STOCK_CHANGED") {
+      return fail("Stok berubah atau tidak mencukupi. Muat ulang produk lalu coba lagi.");
     }
-    return s;
-  });
-  await audit(user!.id, "create", "sale", sale.id);
-  return json({
-    ...sale,
-    total: money(sale.total),
-    discount: money(sale.discount),
-    cashPaid: money(sale.cashPaid),
-    changeGiven: money(sale.changeGiven),
-    items: sale.items.map((i) => ({ ...i, unitPrice: money(i.unitPrice), discount: money(i.discount) })),
-  });
+    if (e instanceof Error && e.message === "IDEMPOTENCY_KEY_REUSED") {
+      return fail("Idempotency-Key sudah dipakai untuk transaksi berbeda", 409);
+    }
+    if (e && typeof e === "object" && "code" in e && e.code === "P2002") {
+      const duplicate = await prisma.sale.findUnique({ where: { idempotencyKey }, include: { items: true } });
+      if (duplicate?.userId === user!.id && duplicate.payloadHash === payloadHash) return json(saleResponse(duplicate));
+      if (duplicate) return fail("Idempotency-Key sudah dipakai untuk transaksi berbeda", 409);
+    }
+    throw e;
+  }
+  void audit(user!.id, "create", "sale", sale.id).catch((error) =>
+    console.error("Sale audit log failed", error),
+  );
+  return json(saleResponse(sale));
 }

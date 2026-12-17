@@ -3,7 +3,6 @@ import { audit, requireUser } from "@/lib/auth";
 import { fail, json, money, options, readJson } from "@/lib/http";
 import { stockMap } from "@/lib/stock";
 import { sanitizeObject, validatePositive } from "@/lib/sanitize";
-import { updateStock } from "@/lib/validation";
 
 export const OPTIONS = options;
 
@@ -23,7 +22,7 @@ export async function GET(req: Request) {
       : undefined,
     include: { category: true, uom: true, productUoms: { include: { uom: true } } },
     orderBy: { id: "desc" },
-    take: 200,
+    
   });
   const stocks = await stockMap(rows.map((p) => p.id));
   return json(
@@ -69,6 +68,7 @@ export async function POST(req: Request) {
     return fail(e instanceof Error ? e.message : 'Validasi gagal');
   }
   
+  const initial = Number(b.initialStock) || 0;
   try {
     const p = await prisma.product.create({
       data: {
@@ -80,34 +80,32 @@ export async function POST(req: Request) {
         price: b.price,
         costPrice: b.costPrice,
         minStock: b.minStock ?? 0,
+        stock: initial,
+        ...(initial > 0 && { stockTx: { create: { qtyChange: initial, refType: "adjust" } } }),
+        ...(Array.isArray(b.productUoms) && b.productUoms.length > 0 && {
+          productUoms: { create: b.productUoms.map((u) => ({
+            uomId: Number(u.uomId),
+            conversionFactor: Number(u.conversionFactor || 1),
+            price: Number(u.price || 0),
+          })) },
+        }),
       },
-    });
-    const initial = Number(b.initialStock) || 0;
-    if (initial > 0) {
-      await updateStock(p.id, initial, 'adjust');
-    }
-    if (Array.isArray(b.productUoms) && b.productUoms.length > 0) {
-      await prisma.productUom.createMany({
-        data: b.productUoms.map((u) => ({
-          productId: p.id,
-          uomId: Number(u.uomId),
-          conversionFactor: Number(u.conversionFactor || 1),
-          price: Number(u.price || 0),
-        })),
-      });
-    }
-    await audit(user!.id, "create", "product", p.id);
-    const full = await prisma.product.findUnique({
-      where: { id: p.id },
       include: { category: true, uom: true, productUoms: { include: { uom: true } } },
     });
+    void audit(user!.id, "create", "product", p.id).catch((error) =>
+      console.error("Product audit log failed", error),
+    );
     return json({
-      ...full,
+      ...p,
       price: money(p.price),
       costPrice: money(p.costPrice),
       stock: initial,
     });
-  } catch {
-    return fail("SKU/barcode sudah ada", 409);
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
+      return fail("SKU atau barcode sudah digunakan. Periksa data produk.", 409);
+    }
+    console.error("Product create failed", error);
+    return fail("Produk gagal disimpan. Coba lagi.", 500);
   }
 }

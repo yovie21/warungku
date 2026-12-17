@@ -7,6 +7,248 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model User {
+  id            Int             @id @default(autoincrement())
+  username      String          @unique @db.VarChar(50)
+  passwordHash  String          @map("password_hash") @db.VarChar(255)
+  role          Role
+  createdAt     DateTime        @default(now()) @map("created_at")
+  audits        AuditLog[]
+  reconciles    CashReconcile[]
+  refreshTokens RefreshToken[]
+  sales         Sale[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  token     String   @unique @db.VarChar(255)
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model Category {
+  id       Int        @id @default(autoincrement())
+  name     String     @db.VarChar(100)
+  parentId Int?       @map("parent_id")
+  parent   Category?  @relation("CatTree", fields: [parentId], references: [id])
+  children Category[] @relation("CatTree")
+  products Product[]
+
+  @@index([parentId], map: "categories_parent_id_fkey")
+  @@map("categories")
+}
+
+model Uom {
+  id          Int          @id @default(autoincrement())
+  name        String       @db.VarChar(30)
+  symbol      String       @db.VarChar(10)
+  productUoms ProductUom[]
+  products    Product[]
+
+  @@map("uoms")
+}
+
+model Product {
+  id            Int              @id @default(autoincrement())
+  sku           String           @unique @db.VarChar(30)
+  name          String           @db.VarChar(200)
+  barcode       String?          @unique @db.VarChar(50)
+  categoryId    Int?             @map("category_id")
+  uomId         Int?             @map("uom_id")
+  price         Decimal          @db.Decimal(12, 2)
+  costPrice     Decimal          @map("cost_price") @db.Decimal(12, 2)
+  minStock      Int              @default(0) @map("min_stock")
+  createdAt     DateTime         @default(now()) @map("created_at")
+  stock         Int              @default(0)
+  productUoms   ProductUom[]
+  category      Category?        @relation(fields: [categoryId], references: [id])
+  uom           Uom?             @relation(fields: [uomId], references: [id])
+  promos        Promo[]
+  purchaseItems PurchaseItem[]
+  saleItems     SaleItem[]
+  stockTx       StockTx[]
+  returns       SupplierReturn[]
+
+  @@index([categoryId], map: "products_category_id_fkey")
+  @@index([uomId], map: "products_uom_id_fkey")
+  @@map("products")
+}
+
+model ProductUom {
+  id               Int     @id @default(autoincrement())
+  productId        Int     @map("product_id")
+  uomId            Int     @map("uom_id")
+  conversionFactor Int     @default(1) @map("conversion_factor")
+  price            Decimal @db.Decimal(12, 2)
+  product          Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  uom              Uom     @relation(fields: [uomId], references: [id])
+
+  @@unique([productId, uomId])
+  @@index([uomId], map: "product_uoms_uom_id_fkey")
+  @@map("product_uoms")
+}
+
+model Supplier {
+  id      Int              @id @default(autoincrement())
+  name    String           @db.VarChar(150)
+  contact String?          @db.VarChar(100)
+  phone   String?          @db.VarChar(30)
+  email   String?          @db.VarChar(100)
+  address String?          @db.Text
+  orders  PurchaseOrder[]
+  returns SupplierReturn[]
+
+  @@map("suppliers")
+}
+
+model PurchaseOrder {
+  id          Int            @id @default(autoincrement())
+  supplierId  Int            @map("supplier_id")
+  orderDate   DateTime       @default(now()) @map("order_date")
+  status      PoStatus       @default(draft)
+  totalAmount Decimal        @default(0) @map("total_amount") @db.Decimal(12, 2)
+  paidAmount  Decimal        @default(0) @map("paid_amount") @db.Decimal(12, 2)
+  poNo        String?        @unique @map("po_no") @db.VarChar(24)
+  items       PurchaseItem[]
+  supplier    Supplier       @relation(fields: [supplierId], references: [id])
+
+  @@index([supplierId], map: "purchase_orders_supplier_id_fkey")
+  @@map("purchase_orders")
+}
+
+model Promo {
+  id        Int      @id @default(autoincrement())
+  name      String   @db.VarChar(100)
+  productId Int?     @map("product_id")
+  percent   Decimal? @db.Decimal(5, 2)
+  amount    Decimal? @db.Decimal(12, 2)
+  startDate DateTime @map("start_date")
+  endDate   DateTime @map("end_date")
+  product   Product? @relation(fields: [productId], references: [id])
+
+  @@index([productId], map: "promos_product_id_fkey")
+  @@map("promos")
+}
+
+model PurchaseItem {
+  poId      Int           @map("po_id")
+  productId Int           @map("product_id")
+  qty       Int
+  unitPrice Decimal       @map("unit_price") @db.Decimal(12, 2)
+  po        PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+  product   Product       @relation(fields: [productId], references: [id])
+
+  @@id([poId, productId])
+  @@index([productId], map: "purchase_items_product_id_fkey")
+  @@map("purchase_items")
+}
+
+model StockTx {
+  id        Int      @id @default(autoincrement())
+  productId Int      @map("product_id")
+  qtyChange Int      @map("qty_change")
+  refType   StockRef @map("ref_type")
+  refId     Int?     @map("ref_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  product   Product  @relation(fields: [productId], references: [id])
+
+  @@index([productId])
+  @@map("stock_tx")
+}
+
+model Sale {
+  id             Int           @id @default(autoincrement())
+  invoiceNo      String        @unique @map("invoice_no") @db.VarChar(24)
+  userId         Int           @map("user_id")
+  saleDate       DateTime      @default(now()) @map("sale_date")
+  total          Decimal       @db.Decimal(12, 2)
+  discount       Decimal       @default(0) @db.Decimal(12, 2)
+  cashPaid       Decimal       @map("cash_paid") @db.Decimal(12, 2)
+  changeGiven    Decimal       @map("change_given") @db.Decimal(12, 2)
+  paymentMethod  PaymentMethod @default(tunai) @map("payment_method")
+  idempotencyKey String?       @unique @map("idempotency_key") @db.VarChar(64)
+  payloadHash    String?       @map("payload_hash") @db.Char(64)
+  items          SaleItem[]
+  user           User          @relation(fields: [userId], references: [id])
+
+  @@index([userId], map: "sales_user_id_fkey")
+  @@map("sales")
+}
+
+model SaleItem {
+  id               Int     @id @default(autoincrement())
+  saleId           Int     @map("sale_id")
+  productId        Int     @map("product_id")
+  qty              Int
+  unitPrice        Decimal @map("unit_price") @db.Decimal(12, 2)
+  discount         Decimal @default(0) @db.Decimal(12, 2)
+  uomSymbol        String? @map("uom_symbol") @db.VarChar(20)
+  conversionFactor Int     @default(1) @map("conversion_factor")
+  product          Product @relation(fields: [productId], references: [id])
+  sale             Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  @@index([saleId])
+  @@index([productId], map: "sale_items_product_id_fkey")
+  @@index([saleId], map: "sale_items_sale_id")
+  @@map("sale_items")
+}
+
+model SupplierReturn {
+  id         Int      @id @default(autoincrement())
+  supplierId Int      @map("supplier_id")
+  productId  Int      @map("product_id")
+  qty        Int
+  reason     String?  @db.VarChar(200)
+  deductDebt Boolean  @default(true) @map("deduct_debt")
+  createdAt  DateTime @default(now()) @map("created_at")
+  product    Product  @relation(fields: [productId], references: [id])
+  supplier   Supplier @relation(fields: [supplierId], references: [id])
+
+  @@index([productId], map: "supplier_returns_product_id_fkey")
+  @@index([supplierId], map: "supplier_returns_supplier_id_fkey")
+  @@map("supplier_returns")
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  action    String   @db.VarChar(50)
+  entity    String   @db.VarChar(50)
+  entityId  Int?     @map("entity_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("audit_logs")
+}
+
+model CashReconcile {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  bizDate   DateTime @map("biz_date") @db.Date
+  shiftStart  DateTime? @map("shift_start")
+  shiftEnd    DateTime? @map("shift_end")
+  floatCash   Decimal? @map("float_cash") @db.Decimal(12, 2)
+  expected  Decimal  @db.Decimal(12, 2)
+  counted   Decimal  @db.Decimal(12, 2)
+  diff      Decimal  @db.Decimal(12, 2)
+  note      String?  @db.VarChar(200)
+  createdAt DateTime @default(now()) @map("created_at") @db.DateTime(0)
+  user      User     @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_1")
+
+  @@index([bizDate], map: "cash_reconciles_biz_date")
+  @@index([userId], map: "fk_1")
+  @@map("cash_reconciles")
+}
+
 enum Role {
   admin
   kasir
@@ -32,228 +274,4 @@ enum PaymentMethod {
   qris
   transfer
   debit
-}
-
-model User {
-  id            Int             @id @default(autoincrement())
-  username      String          @unique @db.VarChar(50)
-  passwordHash  String          @map("password_hash") @db.VarChar(255)
-  role          Role
-  createdAt     DateTime        @default(now()) @map("created_at")
-  sales         Sale[]
-  audits        AuditLog[]
-  reconciles    CashReconcile[]
-  refreshTokens RefreshToken[]
-
-  @@map("users")
-}
-
-model RefreshToken {
-  id        Int      @id @default(autoincrement())
-  userId    Int      @map("user_id")
-  token     String   @unique @db.VarChar(255)
-  expiresAt DateTime @map("expires_at")
-  createdAt DateTime @default(now()) @map("created_at")
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
-  @@index([expiresAt])
-  @@map("refresh_tokens")
-}
-
-model Category {
-  id       Int        @id @default(autoincrement())
-  name     String     @db.VarChar(100)
-  parentId Int?       @map("parent_id")
-  parent   Category?  @relation("CatTree", fields: [parentId], references: [id], onDelete: SetNull)
-  children Category[] @relation("CatTree")
-  products Product[]
-
-  @@map("categories")
-}
-
-model Uom {
-  id          Int          @id @default(autoincrement())
-  name        String       @db.VarChar(30)
-  symbol      String       @db.VarChar(10)
-  products    Product[]
-  productUoms ProductUom[]
-
-  @@map("uoms")
-}
-
-model Product {
-  id            Int            @id @default(autoincrement())
-  sku           String         @unique @db.VarChar(30)
-  name          String         @db.VarChar(200)
-  barcode       String?        @unique @db.VarChar(50)
-  categoryId    Int?           @map("category_id")
-  uomId         Int?           @map("uom_id")
-  price         Decimal        @db.Decimal(12, 2)
-  costPrice     Decimal        @map("cost_price") @db.Decimal(12, 2)
-  minStock      Int            @default(0) @map("min_stock")
-  stock         Int            @default(0)
-  createdAt     DateTime       @default(now()) @map("created_at")
-  category      Category?      @relation(fields: [categoryId], references: [id])
-  uom           Uom?           @relation(fields: [uomId], references: [id])
-  stockTx       StockTx[]
-  saleItems     SaleItem[]
-  purchaseItems PurchaseItem[]
-  promos        Promo[]
-  productUoms   ProductUom[]
-  returns       SupplierReturn[]
-
-  @@map("products")
-}
-
-model ProductUom {
-  id               Int     @id @default(autoincrement())
-  productId        Int     @map("product_id")
-  uomId            Int     @map("uom_id")
-  conversionFactor Int     @default(1) @map("conversion_factor")
-  price            Decimal @db.Decimal(12, 2)
-  product          Product @relation(fields: [productId], references: [id], onDelete: Cascade)
-  uom              Uom     @relation(fields: [uomId], references: [id])
-
-  @@unique([productId, uomId])
-  @@map("product_uoms")
-}
-
-model Supplier {
-  id        Int              @id @default(autoincrement())
-  name      String          @db.VarChar(150)
-  contact   String?         @db.VarChar(100)
-  phone     String?         @db.VarChar(30)
-  email     String?         @db.VarChar(100)
-  address   String?         @db.Text
-  orders    PurchaseOrder[]
-  returns   SupplierReturn[]
-
-  @@map("suppliers")
-}
-
-model PurchaseOrder {
-  id          Int            @id @default(autoincrement())
-  poNo        String?        @unique @map("po_no") @db.VarChar(24)
-  supplierId  Int            @map("supplier_id")
-  orderDate   DateTime       @default(now()) @map("order_date")
-  status      PoStatus       @default(draft)
-  totalAmount Decimal        @default(0) @map("total_amount") @db.Decimal(12, 2)
-  paidAmount  Decimal        @default(0) @map("paid_amount") @db.Decimal(12, 2)
-  supplier    Supplier       @relation(fields: [supplierId], references: [id])
-  items       PurchaseItem[]
-
-  @@map("purchase_orders")
-}
-
-model Promo {
-  id        Int      @id @default(autoincrement())
-  name      String   @db.VarChar(100)
-  productId Int?     @map("product_id")
-  percent   Decimal? @db.Decimal(5, 2)
-  amount    Decimal? @db.Decimal(12, 2)
-  startDate DateTime @map("start_date")
-  endDate   DateTime @map("end_date")
-  product   Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
-
-  @@map("promos")
-}
-
-model PurchaseItem {
-  poId       Int           @map("po_id")
-  productId  Int           @map("product_id")
-  qty        Int
-  unitPrice  Decimal       @map("unit_price") @db.Decimal(12, 2)
-  po         PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
-  product    Product       @relation(fields: [productId], references: [id])
-
-  @@id([poId, productId])
-  @@map("purchase_items")
-}
-
-model StockTx {
-  id         Int      @id @default(autoincrement())
-  productId  Int      @map("product_id")
-  qtyChange  Int      @map("qty_change")
-  refType    StockRef @map("ref_type")
-  refId      Int?     @map("ref_id")
-  createdAt  DateTime @default(now()) @map("created_at")
-  product    Product  @relation(fields: [productId], references: [id])
-
-  @@index([productId])
-  @@map("stock_tx")
-}
-
-model Sale {
-  id             Int            @id @default(autoincrement())
-  invoiceNo      String         @unique @map("invoice_no") @db.VarChar(24)
-  userId         Int            @map("user_id")
-  saleDate       DateTime       @default(now()) @map("sale_date")
-  total          Decimal        @db.Decimal(12, 2)
-  discount       Decimal        @default(0) @db.Decimal(12, 2)
-  cashPaid       Decimal        @map("cash_paid") @db.Decimal(12, 2)
-  changeGiven    Decimal        @map("change_given") @db.Decimal(12, 2)
-  paymentMethod  PaymentMethod  @default(tunai) @map("payment_method")
-  user           User           @relation(fields: [userId], references: [id])
-  items          SaleItem[]
-
-  @@map("sales")
-}
-
-model SaleItem {
-  id               Int     @id @default(autoincrement())
-  saleId           Int     @map("sale_id")
-  productId        Int     @map("product_id")
-  qty              Int
-  unitPrice        Decimal @map("unit_price") @db.Decimal(12, 2)
-  discount         Decimal @default(0) @db.Decimal(12, 2)
-  uomSymbol        String? @map("uom_symbol") @db.VarChar(20)
-  conversionFactor Int     @default(1) @map("conversion_factor")
-  sale             Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
-  product          Product @relation(fields: [productId], references: [id])
-
-  @@index([saleId])
-  @@map("sale_items")
-}
-
-model SupplierReturn {
-  id          Int      @id @default(autoincrement())
-  supplierId  Int?     @map("supplier_id")
-  productId   Int      @map("product_id")
-  qty         Int
-  reason      String?  @db.VarChar(200)
-  deductDebt  Boolean  @default(true) @map("deduct_debt")
-  createdAt   DateTime @default(now()) @map("created_at")
-  supplier    Supplier? @relation(fields: [supplierId], references: [id])
-  product     Product  @relation(fields: [productId], references: [id])
-
-  @@map("supplier_returns")
-}
-
-model AuditLog {
-  id        Int      @id @default(autoincrement())
-  userId    Int      @map("user_id")
-  action    String   @db.VarChar(50)
-  entity    String   @db.VarChar(50)
-  entityId  Int?     @map("entity_id")
-  createdAt DateTime @default(now()) @map("created_at")
-  user      User     @relation(fields: [userId], references: [id])
-
-  @@index([userId])
-  @@map("audit_logs")
-}
-
-model CashReconcile {
-  id          Int      @id @default(autoincrement())
-  userId      Int      @map("user_id")
-  bizDate     DateTime @map("biz_date") @db.Date
-  expected    Decimal  @db.Decimal(12, 2)
-  counted     Decimal  @db.Decimal(12, 2)
-  diff        Decimal  @db.Decimal(12, 2)
-  note        String?  @db.VarChar(200)
-  createdAt   DateTime @default(now()) @map("created_at")
-  user        User     @relation(fields: [userId], references: [id])
-
-  @@index([bizDate])
-  @@map("cash_reconciles")
 }

@@ -1,8 +1,11 @@
 # Warungku — Backend API
 
-Backend untuk aplikasi manajemen warung. Branch `master` berisi REST API Next.js, Prisma, dan MySQL untuk autentikasi serta pengelolaan produk, stok, transaksi, dan laporan.
+REST API untuk aplikasi manajemen warung Warungku. Backend berjalan dengan Next.js App Router, Prisma, dan MySQL.
 
-Demo aplikasi: <https://warungku-ymr4.vercel.app>
+- **Repository:** <https://github.com/yovie21/warungku>
+- **Branch backend:** `master`
+- **API production:** <https://warungku-brown.vercel.app/api>
+- **Aplikasi Flutter:** <https://github.com/yovie21/frontend>
 
 ## Fitur API
 
@@ -36,11 +39,16 @@ DATABASE_URL="mysql://USER:PASSWORD@HOST:3306/DATABASE"
 JWT_SECRET="ganti-dengan-random-rahasia-panjang"
 ```
 
-Jangan commit `.env` atau rahasia ke Git. Siapkan skema dan data awal:
+Jangan commit `.env` atau kredensial ke Git. Siapkan Prisma Client dan skema:
 
 ```bash
 npx prisma generate
 npx prisma db push
+```
+
+Untuk mengisi data awal, jika `prisma/seed.ts` tersedia:
+
+```bash
 npx tsx prisma/seed.ts
 ```
 
@@ -50,9 +58,20 @@ Jalankan development server:
 npm run dev
 ```
 
-API lokal tersedia di <http://localhost:3000/api>. Endpoint login: `POST /api/auth/login`.
+API lokal: <http://localhost:3000/api>.
 
-Seed membuat akun demo `admin`, `kasir`, dan `gudang`, semuanya dengan kata sandi `password123`. Ganti kredensial demo sebelum memakai sistem dengan data nyata.
+## Endpoint utama
+
+| Method | Endpoint | Keterangan |
+| --- | --- | --- |
+| `POST` | `/api/auth/login` | Login dan memperoleh token |
+| `GET` | `/api/auth/me` | Informasi pengguna aktif |
+| `GET` | `/api/products` | Daftar produk |
+| `GET` | `/api/categories` | Daftar kategori |
+| `GET` | `/api/sales` | Riwayat penjualan |
+| `GET` | `/api/dashboard/summary` | Ringkasan dashboard |
+
+Endpoint terlindungi memerlukan header `Authorization: Bearer <token>`. Lihat implementasi di `app/api/` untuk daftar endpoint dan payload lengkap.
 
 ## Perintah
 
@@ -80,4 +99,4 @@ prisma/seed.ts       Data awal
 
 ## Branch
 
-Branch `master` berisi backend API dan skema database. Branch [`main`](https://github.com/yovie21/warungku/tree/main) berisi kerangka frontend Next.js; kedua branch belum otomatis terintegrasi.
+Branch `master` adalah branch utama untuk backend production. Kode aplikasi Flutter berada di repository terpisah [`yovie21/frontend`](https://github.com/yovie21/frontend).

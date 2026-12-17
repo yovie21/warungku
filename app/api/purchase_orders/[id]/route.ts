@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { audit, requireUser } from "@/lib/auth";
 import { fail, json, money, options, readJson } from "@/lib/http";
+import { lockStock, recordStockChange } from "@/lib/stock";
 import type { PoStatus } from "@prisma/client";
 
 export const OPTIONS = options;
@@ -29,17 +30,27 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 
   if (b.status === "received") {
     if (user!.role === "kasir") return fail("Forbidden", 403);
-    const updated = await prisma.$transaction(async (tx) => {
-      const u = await tx.purchaseOrder.update({ where: { id }, data: { status: "received" } });
-      for (const it of po.items) {
-        await tx.stockTx.create({
-          data: { productId: it.productId, qtyChange: it.qty, refType: "purchase", refId: id },
+    try {
+      const updated = await prisma.$transaction(async (tx) => {
+        const claim = await tx.purchaseOrder.updateMany({
+          where: { id, status: { notIn: ["received", "canceled"] } },
+          data: { status: "received" },
         });
-      }
-      return u;
-    });
-    await audit(user!.id, "receive", "purchase_order", id);
-    return json({ ...updated, totalAmount: money(updated.totalAmount) });
+        if (claim.count !== 1) throw new Error("PO_FINAL");
+        const u = await tx.purchaseOrder.findUniqueOrThrow({ where: { id } });
+        await lockStock(tx, po.items.map((item) => item.productId));
+        for (const it of po.items) {
+          await recordStockChange(tx, it.productId, it.qty, "purchase", id);
+          await tx.product.update({ where: { id: it.productId }, data: { costPrice: it.unitPrice } });
+        }
+        return u;
+      });
+      await audit(user!.id, "receive", "purchase_order", id);
+      return json({ ...updated, totalAmount: money(updated.totalAmount) });
+    } catch (e) {
+      if (e instanceof Error && e.message === "PO_FINAL") return fail("PO sudah final", 409);
+      throw e;
+    }
   }
 
   const updated = await prisma.purchaseOrder.update({ where: { id }, data: { status: b.status } });

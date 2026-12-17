@@ -35,6 +35,7 @@ export async function GET(req: Request) {
       expected: money(r.expected),
       counted: money(r.counted),
       diff: money(r.diff),
+      floatCash: r.floatCash != null ? money(Number(r.floatCash)) : null,
     })),
   });
 }
@@ -42,7 +43,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const { error, user } = await requireUser(req, ["admin", "kasir"]);
   if (error) return error;
-  const b = await readJson<{ date?: string; counted?: number; note?: string }>(req);
+  const b = await readJson<{ date?: string; counted?: number; note?: string; floatCash?: number; shiftStart?: string; shiftEnd?: string }>(req);
   if (b.counted == null || Number.isNaN(Number(b.counted))) return fail("counted wajib");
   const date = b.date || new Date().toISOString().slice(0, 10);
   const { start, end } = dayRange(date);
@@ -50,11 +51,22 @@ export async function POST(req: Request) {
     where: { saleDate: { gte: start, lt: end }, paymentMethod: "tunai" },
   });
   const expected = sales.reduce((s, x) => s + money(x.total), 0);
+  const floatCash = b.floatCash != null ? Number(b.floatCash) : 0;
   const counted = Number(b.counted);
   const diff = counted - expected;
   const row = await prisma.cashReconcile.create({
-    data: { userId: user!.id, bizDate: start, expected, counted, diff, note: b.note?.slice(0, 200) || null },
+    data: {
+      userId: user!.id,
+      bizDate: start,
+      expected,
+      counted,
+      diff,
+      note: b.note?.slice(0, 200) || null,
+      floatCash: b.floatCash != null ? floatCash : undefined,
+      shiftStart: b.shiftStart ? new Date(b.shiftStart) : undefined,
+      shiftEnd: b.shiftEnd ? new Date(b.shiftEnd) : undefined,
+    },
   });
   await audit(user!.id, "create", "cash_reconcile", row.id);
-  return json({ ...row, expected, counted, diff });
+  return json({ ...row, expected, counted, diff, floatCash });
 }

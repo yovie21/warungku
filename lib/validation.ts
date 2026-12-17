@@ -58,41 +58,4 @@ export async function validatePurchaseOrder(data: {
   }
 }
 
-/**
- * Update stock saat sale/purchase.
- */
-export async function updateStock(
-  productId: number,
-  qtyChange: number,
-  refType: 'sale' | 'purchase' | 'adjust' | 'return',
-  refId?: number
-): Promise<void> {
-  const product = await prisma.product.findUnique({
-    where: { id: productId },
-  });
-  
-  if (!product) {
-    throw new Error(`Produk ID ${productId} tidak ditemukan`);
-  }
-  
-  const newStock = product.stock + qtyChange;
-  
-  if (newStock < 0) {
-    throw new Error(`Stock ${product.name} tidak boleh negatif (saat ini ${product.stock}, perubahan ${qtyChange})`);
-  }
-  
-  await prisma.$transaction([
-    prisma.product.update({
-      where: { id: productId },
-      data: { stock: newStock },
-    }),
-    prisma.stockTx.create({
-      data: {
-        productId,
-        qtyChange,
-        refType,
-        refId,
-      },
-    }),
-  ]);
-}
+
